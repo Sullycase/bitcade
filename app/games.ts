@@ -44,6 +44,7 @@ export type State = {
   posts: Post[];
   html?: string;
   id?: number;
+  beta?: boolean;
   ai: boolean;
   error?: string;
 };
