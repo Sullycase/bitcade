@@ -174,6 +174,7 @@ export default function Arcade() {
       set(v);
       sign("");
       form?.reset();
+      if (action === "report") tell("Report received. Thank you.");
       if (action === "play") play(true);
       if (action === "post") {
         to(0);
@@ -481,7 +482,11 @@ export default function Arcade() {
               </h2>
               <span className="badge">+100 XP</span>
             </div>
-            <p>Build a game here or upload a self-contained HTML file.</p>
+            <p>
+              {s.beta
+                ? "Choose a world and a game type. HTML uploads are off during beta."
+                : "Build a game here or upload a self-contained HTML file."}
+            </p>
             <div className="tabs">
               <button
                 className={!file ? "selected" : ""}
@@ -493,16 +498,18 @@ export default function Arcade() {
                 <Wand2 />
                 Studio
               </button>
-              <button
-                className={file ? "selected" : ""}
-                onClick={() => {
-                  upload(true);
-                  test(false);
-                }}
-              >
-                <Upload />
-                Upload HTML
-              </button>
+              {!s.beta && (
+                <button
+                  className={file ? "selected" : ""}
+                  onClick={() => {
+                    upload(true);
+                    test(false);
+                  }}
+                >
+                  <Upload />
+                  Upload HTML
+                </button>
+              )}
             </div>
             {!file && s.ai && (
               <div className="prompt">
@@ -673,6 +680,11 @@ export default function Arcade() {
                 <button onClick={() => play(false)}>Stop game</button>
               )}
               {game.players} weekly players
+              {game.id > worlds.length && (
+                <button onClick={() => member() && run("report")}>
+                  Report game
+                </button>
+              )}
             </div>
             <div className="row">
               <h2>Discussion ({game.comments})</h2>
@@ -698,6 +710,12 @@ export default function Arcade() {
                   <button onClick={() => to(reply === p.id ? 0 : p.id)}>
                     {reply === p.id ? "Cancel" : "Reply"}
                   </button>
+                  <button
+                    className="report"
+                    onClick={() => member() && run("report", { post: p.id })}
+                  >
+                    Report comment
+                  </button>
                   {reply === p.id && composer(p.id)}
                   {s.posts
                     .filter((r) => r.parent === p.id)
@@ -706,17 +724,26 @@ export default function Arcade() {
                       <blockquote key={r.id}>
                         <small>@{r.author}</small>
                         <p>{r.body}</p>
+                        <button
+                          onClick={() =>
+                            member() && run("report", { post: r.id })
+                          }
+                        >
+                          Report reply
+                        </button>
                       </blockquote>
                     ))}
                 </article>
               ))}
           </section>
         ) : (
-          <p>Loading game…</p>
+          <p>{s.id === 0 ? "Game unavailable." : "Loading game…"}</p>
         )}
         <footer>
           <CodeXml />
-          Bitcade · Free & open source · MIT
+          <a href="https://github.com/Sullycase/bitcade">
+            Bitcade · Free & open source · MIT
+          </a>
         </footer>
       </main>
       <dialog ref={dialog} onCancel={() => sign("")}>

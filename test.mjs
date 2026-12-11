@@ -1,9 +1,15 @@
 import { chromium, expect } from "@playwright/test";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 mkdirSync("test-results", { recursive: true });
 const url = "http://127.0.0.1:3237";
+const beta = process.env.BITCADE_BETA === "1";
+const data = mkdtempSync("test-results/db-");
+const moderate = (...args) =>
+  execFileSync(process.execPath, ["moderate.mjs", ...args], {
+    env: { ...process.env, BITCADE_DATA: data },
+  }).toString();
 const server = spawn(
   process.execPath,
   ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "3237"],
@@ -11,7 +17,7 @@ const server = spawn(
     stdio: "inherit",
     env: {
       ...process.env,
-      BITCADE_DATA: mkdtempSync("test-results/db-"),
+      BITCADE_DATA: data,
       BITCADE_ORIGIN: url,
     },
   },
@@ -40,7 +46,7 @@ try {
   await a.getByText("Play now").click();
   await a.locator("canvas").click();
   await a.locator(".create").click();
-  if (process.env.BITCADE_MODEL) {
+  if (!beta && process.env.BITCADE_MODEL) {
     await a.getByLabel("Game idea").fill("Catch gold in the forest");
     await a.getByText("Generate with AI").click();
     await a.locator("canvas").waitFor({ timeout: 96000 });
@@ -51,31 +57,50 @@ try {
   await a.getByText("Publish game").click();
   await a.getByRole("heading", { name: "Forest Dash" }).waitFor();
   await a.locator(".create").click();
-  await a.getByText("Upload HTML").click();
-  await a.locator("[type=file]").setInputFiles({
-    name: "Demo.html",
-    mimeType: "text/html",
-    buffer: Buffer.from(
-      '<button onclick="this.textContent=42">Play demo</button>',
-    ),
-  });
-  await a.getByLabel("Description and controls").fill("Click for 42");
-  await a.getByText("Preview", { exact: true }).click();
-  await a.frameLocator("iframe").getByText("Play demo").click();
-  await a.frameLocator("iframe").getByText("42").waitFor();
-  await a.getByText("Publish game").click();
-  await a
-    .getByRole("heading", { name: "Demo" })
-    .waitFor()
-    .catch(async (e) => {
-      console.log(await a.locator("body").innerText());
-      throw e;
+  if (beta) {
+    await expect(a.getByText("Upload HTML")).toHaveCount(0);
+    await expect(a.getByText("Generate with AI")).toHaveCount(0);
+    const r = await a.request.post(url + "/api", {
+      headers: { origin: url },
+      data: {
+        action: "publish",
+        title: "Demo",
+        description: "Click",
+        world: 1,
+        speed: 2,
+        mode: 0,
+        html: "<p>sample</p>",
+      },
     });
+    expect(r.status()).toEqual(400);
+  } else {
+    await a.getByText("Upload HTML").click();
+    await a.locator("[type=file]").setInputFiles({
+      name: "Demo.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(
+        '<button onclick="this.textContent=42">Play demo</button>',
+      ),
+    });
+    await a.getByLabel("Description and controls").fill("Click for 42");
+    await a.getByText("Preview", { exact: true }).click();
+    await a.frameLocator("iframe").getByText("Play demo").click();
+    await a.frameLocator("iframe").getByText("42").waitFor();
+    await a.getByText("Publish game").click();
+    await a
+      .getByRole("heading", { name: "Demo" })
+      .waitFor()
+      .catch(async (e) => {
+        console.log(await a.locator("body").innerText());
+        throw e;
+      });
+  }
   const b = await account("player");
   await b.getByText("Newest").click();
   await b.locator(".card").first().click();
   await b.getByText("Play now").click();
-  await b.frameLocator("iframe").getByText("Play demo").click();
+  if (beta) await b.locator("canvas").click();
+  else await b.frameLocator("iframe").getByText("Play demo").click();
   await b.getByText("0 likes").click();
   await b.getByText("1 likes").waitFor();
   await b.getByText("New thread").click();
@@ -83,27 +108,52 @@ try {
   await b.getByPlaceholder("Start the discussion…").fill("Any hints?");
   await b.getByText("Post thread").click();
   await b.getByText("Any hints?").waitFor();
-  await a.reload();
+  if (beta) await a.goto(b.url());
+  else await a.reload();
   await a.getByText("Reply").click();
   await a.getByPlaceholder("Write a reply…").fill("Click once");
   await a.locator("form").getByText("Reply").click();
   await a.locator("blockquote").getByText("Click once").waitFor();
-  await a.getByText("210 XP", { exact: false }).click();
+  await a.getByText(beta ? "110 XP" : "210 XP", { exact: false }).click();
   await a.getByText("Log out").click();
   await a.locator("nav .login").click();
   await a.getByLabel("Handle").fill("maker");
   await a.getByLabel("Password").fill(password);
   await a.locator("dialog button.primary").click();
-  await a.getByText("210 XP", { exact: false }).waitFor();
+  await a.getByText(beta ? "110 XP" : "210 XP", { exact: false }).waitFor();
   await b.reload();
   await b.getByText("Click once").waitFor();
   await b.getByText("Play now").click();
-  await b.frameLocator("iframe").getByText("Play demo").waitFor();
+  if (beta) await b.locator("canvas").waitFor();
+  else await b.frameLocator("iframe").getByText("Play demo").waitFor();
+  if (beta) {
+    await b.getByText("Report comment").click();
+    await b.getByText("Report received.", { exact: false }).waitFor();
+    expect(moderate("list")).toContain("Any hints?");
+    moderate("hide", "7", "1");
+    await b.reload();
+    await b.getByText("Discussion (0)").waitFor();
+    await expect(b.getByText("Click once")).toHaveCount(0);
+    moderate("restore", "7", "1");
+    await b.reload();
+    await b.getByText("Click once").waitFor();
+    moderate("hide", "7", "0");
+    await b.reload();
+    await b.getByText("Game unavailable.").waitFor();
+    moderate("restore", "7", "0");
+    await b.reload();
+    await b.getByText("Click once").waitFor();
+    console.log(
+      "Beta passed: Studio only, report queue, reversible thread and game moderation",
+    );
+  }
   await b.locator(".links").getByText("Leaderboard").click();
-  await expect(b.locator(".rank").first()).toContainText("Demo");
+  await expect(b.locator(".rank").first()).toContainText(
+    beta ? "Forest Dash" : "Demo",
+  );
   await expect(b.locator(".rank").first()).toHaveText(/maker1$/);
   console.log(
-    "Passed: accounts, login, play, creation, HTML, XP, likes, thread, reply, weekly ranking and repeat play",
+    "Passed: accounts, login, play, creation, XP, likes, thread, reply, weekly ranking and repeat play",
   );
 } finally {
   await browser?.close();

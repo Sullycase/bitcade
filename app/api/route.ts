@@ -27,7 +27,26 @@ worlds.forEach((title, i) =>
 const random = () => randomBytes(32).toString("hex");
 const digest = (v: string) => createHash("sha256").update(v).digest("hex");
 const fail = (error: string) => NextResponse.json({ error }, { status: 400 });
-const model = process.env.BITCADE_MODEL;
+const beta =
+  process.env.BITCADE_BETA === "1" ||
+  !!process.env.BITCADE_ORIGIN?.startsWith("https://");
+const model = beta ? undefined : process.env.BITCADE_MODEL;
+db.exec(`CREATE TABLE IF NOT EXISTS reports(game INTEGER,post INTEGER,reporter TEXT,created INTEGER,PRIMARY KEY(game,post,reporter));
+CREATE TABLE IF NOT EXISTS hidden(game INTEGER,post INTEGER,PRIMARY KEY(game,post));
+CREATE TABLE IF NOT EXISTS activity(name TEXT,kind TEXT,created INTEGER);
+CREATE INDEX IF NOT EXISTS activity_lookup ON activity(name,kind,created);`);
+const visible = `NOT EXISTS(SELECT 1 FROM hidden WHERE game=g.id AND post=0) ${beta ? "AND g.html=''" : ""}`;
+const visiblePost =
+  "NOT EXISTS(SELECT 1 FROM hidden h WHERE h.game=p.game AND h.post IN (p.id,p.parent))";
+function record(name: string, kind: string, limit: number) {
+  const now = Date.now();
+  sql("DELETE FROM activity WHERE created<=?").run(now - 60000);
+  return (
+    sql(
+      "INSERT INTO activity SELECT ?,?,? WHERE (SELECT COUNT(*) FROM activity WHERE name=? AND kind=?)<?",
+    ).run(name, kind, now, name, kind, limit).changes > 0
+  );
+}
 export async function GET(req: NextRequest) {
   return handle(req);
 }
@@ -55,6 +74,19 @@ async function handle(req: NextRequest, b?: Record<string, unknown>) {
   if (req.method === "POST") {
     if (!b) return fail("Missing data.");
     const { action } = b;
+    if (
+      beta &&
+      (action === "signup" || action === "login") &&
+      !record("", action, action === "signup" ? 10 : 60)
+    )
+      return fail("Too many requests. Try again in a minute.");
+    if (
+      beta &&
+      user &&
+      (action === "publish" || action === "post" || action === "report") &&
+      !record(user, action, action === "publish" ? 3 : 15)
+    )
+      return fail("Slow down and try again in a minute.");
     const read = (k: string) => (typeof b[k] === "string" ? b[k].trim() : "");
     if (action === "signup" || action === "login") {
       const name = read("name").toLowerCase(),
@@ -138,6 +170,7 @@ async function handle(req: NextRequest, b?: Record<string, unknown>) {
         description = read("description"),
         html = read("html");
       if (
+        (beta && !!html) ||
         !title ||
         title.length > 40 ||
         !description ||
@@ -163,9 +196,27 @@ async function handle(req: NextRequest, b?: Record<string, unknown>) {
       );
     } else {
       id = Number(b.id);
-      if (!sql("SELECT id FROM games WHERE id=?").get(id))
+      if (!sql(`SELECT id FROM games g WHERE id=? AND ${visible}`).get(id))
         return fail("Game not found.");
-      if (action === "play") {
+      if (action === "report") {
+        const post = Number(b.post ?? 0);
+        if (
+          !Number.isSafeInteger(post) ||
+          post < 0 ||
+          (!post && id <= worlds.length) ||
+          (post &&
+            !sql(
+              `SELECT id FROM posts p WHERE game=? AND id=? AND ${visiblePost}`,
+            ).get(id, post))
+        )
+          return fail("Item unavailable.");
+        sql("INSERT OR IGNORE INTO reports VALUES(?,?,?,?)").run(
+          id,
+          post,
+          user,
+          Date.now(),
+        );
+      } else if (action === "play") {
         if (user)
           sql("INSERT OR REPLACE INTO plays VALUES(?,?,?)").run(
             id,
@@ -188,10 +239,9 @@ async function handle(req: NextRequest, b?: Record<string, unknown>) {
           subject.length > 100 ||
           !Number.isSafeInteger(parent) ||
           (parent &&
-            !sql("SELECT id FROM posts WHERE game=? AND id=? AND parent=0").get(
-              id,
-              parent,
-            ))
+            !sql(
+              "SELECT id FROM posts p WHERE game=? AND id=? AND parent=0 AND NOT EXISTS(SELECT 1 FROM hidden WHERE game=p.game AND post=p.id)",
+            ).get(id, parent))
         )
           return fail("Check your comment or thread.");
         sql(
@@ -205,10 +255,11 @@ async function handle(req: NextRequest, b?: Record<string, unknown>) {
 (SELECT count(*) FROM plays WHERE game=g.id AND played>?) players,
 (SELECT count(*) FROM likes WHERE game=g.id) likes,
 EXISTS(SELECT 1 FROM likes WHERE game=g.id AND name=?) liked,
-(SELECT count(*) FROM posts WHERE game=g.id) comments FROM games g ORDER BY id DESC`).all(
+(SELECT count(*) FROM posts p WHERE game=g.id AND ${visiblePost}) comments FROM games g WHERE ${visible} ORDER BY id DESC`).all(
       Date.now() - 604800000,
       user,
     );
+  if (!games.some((g) => g.id === id)) id = 0;
   const xp = games.reduce(
     (n, g) => n + (g.author === user ? 100 + Number(g.likes) * 10 : 0),
     0,
@@ -219,9 +270,14 @@ EXISTS(SELECT 1 FROM likes WHERE game=g.id AND name=?) liked,
       games,
       xp,
       id,
+      beta,
       ai: !!model,
-      posts: sql("SELECT * FROM posts WHERE game=? ORDER BY id DESC").all(id),
-      html: sql("SELECT html FROM games WHERE id=?").get(id)?.html,
+      posts: sql(
+        `SELECT * FROM posts p WHERE game=? AND ${visiblePost} ORDER BY id DESC`,
+      ).all(id),
+      html: beta
+        ? undefined
+        : sql("SELECT html FROM games WHERE id=?").get(id)?.html,
     },
     { headers: { "Cache-Control": "no-store" } },
   );

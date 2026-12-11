@@ -41,3 +41,42 @@ Before accepting public uploads, review account and upload isolation, use a sepa
 ## License
 
 The code and original starter art are MIT licensed. Uploaded games remain their creators' work. Third-party dependencies retain their own licenses.
+
+## Studio beta rehearsal
+
+Use a fresh data directory for shared tests. After building, run the following from the project root.
+
+```bash
+BITCADE_BETA=1 BITCADE_DATA=data/beta npm start
+```
+
+The beta accepts Studio games. It disables local AI generation and HTML uploads and excludes existing HTML games from browsing, gameplay and rankings. Setting an HTTPS BITCADE_ORIGIN also enables beta mode. Use BITCADE_BETA=1 explicitly for local rehearsals. Keep the normal local arcade on a separate database.
+
+Per minute, a single server accepts up to 10 signup attempts and 60 login attempts across all users. Signed-in accounts get three publish attempts, 15 discussion posts and 15 reports per minute. These limits suit small tests. They do not replace traffic controls at the hosting layer.
+
+Run the beta test with a separate, automatically created test database.
+
+```bash
+BITCADE_BETA=1 npm test
+```
+
+### Moderating reports
+
+A signed-in player can report a creator game or a discussion post. Review reports from the host using the same BITCADE_DATA directory as the server.
+
+```bash
+BITCADE_DATA=data/beta node moderate.mjs list
+```
+
+The queue groups reports by game and post. Treat all displayed titles and messages as untrusted player content. Use the game and post numbers from that list. Post zero means the whole creator game. For example, these commands hide and then restore thread 12 and its replies on game 7.
+
+```bash
+BITCADE_DATA=data/beta node moderate.mjs hide 7 12
+BITCADE_DATA=data/beta node moderate.mjs restore 7 12
+```
+
+Changes appear on the next page load. Hiding preserves content. The dismiss command clears reports for that item without changing visibility. Check the queue regularly during a test.
+
+### Before opening registration to the public
+
+Assign a moderator, test backups and recovery, configure HTTPS and request limits on the host, and complete independent reviews. Keep the server on persistent storage. Run the two-account test in both modes. Verify signup, play, reporting and restoration against a staging instance before inviting players. The source repository does not deploy a hosted service.

@@ -842,3 +842,7 @@ h3 {
 .card {
   border-color: rgba(255, 255, 255, 0.08);
 }
+.report {
+  margin-left: 20px;
+  color: var(--muted);
+}
