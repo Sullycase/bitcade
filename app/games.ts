@@ -1,0 +1,49 @@
+export const worlds = [
+  "Skybound",
+  "Starfall",
+  "Slime Grove",
+  "Turbo Nights",
+  "Bubble Reef",
+  "Ember Keep",
+];
+export const modes = ["Jump", "Dodge", "Catch"];
+export const starters = [
+  "Leap over the ruins on a dash to the floating castle.",
+  "Weave through a cosmic storm.",
+  "Gather golden fruit in the grove.",
+  "Switch lanes to dodge traffic.",
+  "Catch pearls beneath the waves.",
+  "Outrun the flames of the keep.",
+];
+export type Game = {
+  id: number;
+  title: string;
+  author: string;
+  description: string;
+  world: number;
+  mode: number;
+  speed: number;
+  players: number;
+  likes: number;
+  liked: number;
+  comments: number;
+  uploaded: number;
+};
+export type Post = {
+  id: number;
+  author: string;
+  subject: string;
+  body: string;
+  parent: number;
+  created: number;
+};
+export type State = {
+  games: Game[];
+  user: string;
+  xp: number;
+  posts: Post[];
+  html?: string;
+  id?: number;
+  ai: boolean;
+  error?: string;
+};
